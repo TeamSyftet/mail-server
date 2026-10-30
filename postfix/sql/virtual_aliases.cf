@@ -1,0 +1,5 @@
+user = mailserver
+password = mailserver123
+dbname = mailserver
+hosts = postgres
+query = SELECT goto FROM alias WHERE address='%s' AND active = true

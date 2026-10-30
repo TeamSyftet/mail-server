@@ -1,0 +1,12 @@
+# Dovecot SQL configuration
+
+driver = pgsql
+connect = host=postgres dbname=mailserver user=mailserver password=mailserver123
+
+default_pass_scheme = SHA512-CRYPT
+
+password_query = SELECT username as user, password, '/var/mail/vmail/%d/%n' as userdb_home, 'maildir:/var/mail/vmail/%d/%n' as userdb_mail, 5000 as userdb_uid, 5000 as userdb_gid FROM mailbox WHERE username = '%u' AND active = true
+
+user_query = SELECT '/var/mail/vmail/%d/%n' as home, 'maildir:/var/mail/vmail/%d/%n' as mail, 5000 as uid, 5000 as gid FROM mailbox WHERE username = '%u' AND active = true
+
+iterator_query = SELECT username as user FROM mailbox WHERE active = true

@@ -1,0 +1,5 @@
+user = mailserver
+password = mailserver123
+dbname = mailserver
+hosts = postgres
+query = SELECT domain FROM domain WHERE domain='%s' AND active = true
