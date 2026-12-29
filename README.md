@@ -1,45 +1,45 @@
-# Custom Mail Server (Docker + Postfix + Dovecot + Roundcube + PostfixAdmin)
+# Custom Mail Server (Docker + Postfix + Dovecot + OpenDKIM + Roundcube + PostfixAdmin)
 
-A self-hosted mail server stack designed for an Ubuntu VPS using Docker Compose, PostgreSQL, Postfix, Dovecot, PostfixAdmin, Roundcube, and Nginx.
+A production-ready, self-hosted mail server stack for an Ubuntu VPS built with Docker Compose, PostgreSQL, Postfix, Dovecot, OpenDKIM, PostfixAdmin, Roundcube, and Nginx.
 
 ## Architecture
 
-| Service | Role | Config / Path |
-| --- | --- | --- |
-| **PostgreSQL (`postgres:15-alpine`)** | Stores virtual domains, mailboxes (with `quota`), aliases, admins, and Roundcube state | [postgres/init.sql](postgres/init.sql) |
-| **Postfix** | SMTP / MTA for sending and receiving mail, SASL auth via Dovecot, LMTP delivery | [postfix/main.cf](postfix/main.cf), [postfix/sql/](postfix/sql/) |
-| **Dovecot** | IMAP / POP3 server, SASL authentication provider, Maildir storage (`/var/mail/vmail/%d/%n`) | [dovecot/dovecot.conf](dovecot/dovecot.conf), [dovecot/dovecot-sql.conf.ext](dovecot/dovecot-sql.conf.ext) |
-| **PostfixAdmin** | Web admin UI for managing domains, admins, member mailboxes, aliases, and storage quotas | `docker-compose.yml` (`postfixadmin`) |
-| **Roundcube (`roundcube/roundcubemail`)** | Webmail UI for members | `docker-compose.yml` (`roundcube`) |
-| **Nginx (`nginx:alpine`)** | Reverse proxy with TLS termination (`/` -> Roundcube, `/admin` -> PostfixAdmin) and Certbot ACME challenge | [nginx/nginx.conf](nginx/nginx.conf) |
+| Service | Ports | Role | Config / Path |
+| --- | --- | --- | --- |
+| **PostgreSQL (`postgres:15-alpine`)** | internal (`5432`) | Stores virtual domains, mailboxes (with per-user `quota`), aliases, admins, and Roundcube state | [postgres/init.sql](postgres/init.sql) |
+| **Postfix** | `25`, `465`, `587` | SMTP / Submission MTA, SASL auth via Dovecot, LMTP delivery (`dovecot:24`), OpenDKIM milter signing | [postfix/Dockerfile](postfix/Dockerfile), [postfix/main.cf](postfix/main.cf), [postfix/master.cf](postfix/master.cf) |
+| **Dovecot** | `143`, `993`, `110`, `995` (and internal LMTP `24`) | IMAP / POP3 server, SASL authentication provider, Maildir storage (`/var/mail/vmail/%d/%n/Maildir`), per-mailbox storage quota enforcement | [dovecot/Dockerfile](dovecot/Dockerfile), [dovecot/dovecot.conf](dovecot/dovecot.conf), [dovecot/dovecot-sql.conf.ext](dovecot/dovecot-sql.conf.ext) |
+| **OpenDKIM** | internal (`8891`) | Signs outbound mail with 2048-bit RSA DKIM keys and verifies inbound DKIM signatures | [opendkim/Dockerfile](opendkim/Dockerfile), [opendkim/opendkim.conf](opendkim/opendkim.conf) |
+| **PostfixAdmin (`postfixadmin:latest`)** | via Nginx (`https://admin.<domain>`) | Web admin UI for managing domains, superadmins, domain admins, member mailboxes, aliases, and storage quotas | [postfixadmin/config.local.php](postfixadmin/config.local.php) |
+| **Roundcube (`roundcube/roundcubemail`)** | via Nginx (`https://mail.<domain>`) | Webmail UI for members with IMAP quota display and STARTTLS submission | [roundcube/custom.inc.php](roundcube/custom.inc.php) |
+| **Nginx (`nginx:alpine`)** | `80`, `443` | Reverse proxy with TLS 1.2/1.3 termination and Certbot ACME HTTP-01 challenge handling | [nginx/nginx.conf](nginx/nginx.conf), [nginx/templates/mail.conf.template](nginx/templates/mail.conf.template) |
 
-## Repository Review & Current Gaps
+## Quick Start (Ubuntu VPS)
 
-Before deploying from this repository as-is, note the following gaps and misconfigurations found in the current config files:
+```bash
+# 1. Generate .env, temporary bootstrap TLS certs, and 2048-bit DKIM keys
+./scripts/bootstrap.sh
 
-1. **Missing build contexts and config files** referenced in [docker-compose.yml](docker-compose.yml):
-   - `postfix/Dockerfile` and `postfix/master.cf` are missing.
-   - `dovecot/Dockerfile` and `dovecot/conf.d/` are missing.
-   - `postfixadmin/` build context (`Dockerfile`) is missing.
-   - `nginx/conf.d/` and `certbot/` directories do not exist yet.
-2. **Unexposed mail ports**:
-   - `docker-compose.yml` only maps ports `80` and `443` on `nginx`. `postfix` needs `25`, `587` (and optionally `465`), and `dovecot` needs `143`, `993` (and optionally `110`, `995`).
-3. **Broken Postfix–Dovecot UNIX socket sharing**:
-   - [postfix/main.cf](postfix/main.cf) uses `smtpd_sasl_path = private/auth` and `virtual_transport = lmtp:unix:private/dovecot-lmtp`.
-   - [dovecot/dovecot.conf](dovecot/dovecot.conf) defines `unix_listener /var/spool/postfix/private/auth`, but `docker-compose.yml` does not share a volume for `/var/spool/postfix/private` between `postfix` and `dovecot`, and `dovecot.conf` is missing `lmtp` in `protocols` and `service lmtp`.
-4. **Dovecot SQL file not mounted**:
-   - [dovecot/dovecot-sql.conf.ext](dovecot/dovecot-sql.conf.ext) exists in the repo but is not mounted in `docker-compose.yml`.
-5. **Storage allocation (quotas) not wired to Dovecot**:
-   - [postgres/init.sql](postgres/init.sql) defines `mailbox.quota bigint DEFAULT 0`, but [dovecot/dovecot.conf](dovecot/dovecot.conf) and [dovecot/dovecot-sql.conf.ext](dovecot/dovecot-sql.conf.ext) do not enable the `quota` plugin or return `quota_rule` in `user_query`.
-6. **TLS certificates not mounted into Postfix/Dovecot**:
-   - [postfix/main.cf](postfix/main.cf) expects `/etc/postfix/ssl/{cert,key}.pem` and [dovecot/dovecot.conf](dovecot/dovecot.conf) expects `/etc/dovecot/private/dovecot.{pem,key}`, but neither mounts `./certbot/conf`.
-   - `smtpd_tls_protocols` in `postfix/main.cf` should also exclude `!TLSv1, !TLSv1.1`.
-7. **No DKIM signing**:
-   - OpenDKIM (or Rspamd) is not yet included in `docker-compose.yml` or `postfix/main.cf` (`smtpd_milters` / `non_smtpd_milters`).
-8. **Placeholder domains & hardcoded passwords**:
-   - `mail.example.com` / `example.com` and `mailserver123` are hardcoded across `docker-compose.yml`, `nginx/nginx.conf`, `postfix/main.cf`, `postfix/sql/*.cf`, and `dovecot/dovecot-sql.conf.ext`.
+# 2. Edit .env with your real MAIL_DOMAIN, MAIL_HOSTNAME, ADMIN_HOSTNAME, and LETSENCRYPT_EMAIL,
+#    then re-run bootstrap.sh to generate keys/certs for your real domain and print DNS records:
+nano .env
+./scripts/bootstrap.sh
+
+# 3. Publish the printed DNS records (A, MX, PTR, SPF, DKIM, DMARC), then build & start the stack:
+docker compose up -d --build
+
+# 4. Replace the temporary self-signed cert with a Let's Encrypt certificate:
+./scripts/obtain-letsencrypt.sh
+
+# 5. Run automated health, TLS handshake, and DNS verification:
+./scripts/verify.sh
+```
+
+After startup:
+- **Admin panel**: Open `https://<ADMIN_HOSTNAME>/setup.php`, enter `POSTFIXADMIN_SETUP_PASSWORD` from `.env` to create your `superadmin` account, then log in to add your domain and member mailboxes with storage quotas.
+- **Member webmail**: Open `https://<MAIL_HOSTNAME>/` to log in to Roundcube.
 
 ## Documentation
 
-- See [OVERVIEW.md](OVERVIEW.md) for what the project does, benefits, pros, cons, and trade-offs.
-- See [DEPLOYMENT.md](DEPLOYMENT.md) for the complete Ubuntu VPS deployment guide, including DNS records (A, MX, PTR, SPF, DKIM, DMARC), Let's Encrypt TLS certificates, OpenDKIM setup, quota wiring, and admin/member management.
+- [OVERVIEW.md](OVERVIEW.md) — What this project does, benefits, pros, cons, and trade-offs.
+- [DEPLOYMENT.md](DEPLOYMENT.md) — Step-by-step Ubuntu VPS deployment guide (firewall, DNS, PTR/rDNS, Let's Encrypt auto-renewal, DKIM, admin/member setup, and deliverability testing).

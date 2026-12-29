@@ -1,12 +1,11 @@
-# Dovecot SQL configuration
-
+# Dovecot SQL configuration template (rendered at runtime by entrypoint.sh)
 driver = pgsql
-connect = host=postgres dbname=mailserver user=mailserver password=mailserver123
+connect = host=postgres dbname=mailserver user=mailserver password=CHANGE_ME
 
 default_pass_scheme = SHA512-CRYPT
 
-password_query = SELECT username as user, password, '/var/mail/vmail/%d/%n' as userdb_home, 'maildir:/var/mail/vmail/%d/%n' as userdb_mail, 5000 as userdb_uid, 5000 as userdb_gid FROM mailbox WHERE username = '%u' AND active = true
+password_query = SELECT username AS user, password, '/var/mail/vmail/%d/%n' AS userdb_home, 'maildir:/var/mail/vmail/%d/%n/Maildir' AS userdb_mail, 5000 AS userdb_uid, 5000 AS userdb_gid, CASE WHEN quota > 0 THEN concat('*:bytes=', quota) ELSE '*:bytes=0' END AS userdb_quota_rule FROM mailbox WHERE username = '%u' AND active = true
 
-user_query = SELECT '/var/mail/vmail/%d/%n' as home, 'maildir:/var/mail/vmail/%d/%n' as mail, 5000 as uid, 5000 as gid FROM mailbox WHERE username = '%u' AND active = true
+user_query = SELECT '/var/mail/vmail/%d/%n' AS home, 'maildir:/var/mail/vmail/%d/%n/Maildir' AS mail, 5000 AS uid, 5000 AS gid, CASE WHEN quota > 0 THEN concat('*:bytes=', quota) ELSE '*:bytes=0' END AS quota_rule FROM mailbox WHERE username = '%u' AND active = true
 
-iterator_query = SELECT username as user FROM mailbox WHERE active = true
+iterate_query = SELECT username AS user FROM mailbox WHERE active = true

@@ -7,10 +7,11 @@ This project is a self-hosted, containerized email server stack designed to run 
 Specifically, the stack combines:
 
 - **PostgreSQL (`postgres:15-alpine`)**: Stores virtual domains, aliases, admin accounts (`admin`, `domain_admins`), and member mailboxes (`mailbox` with per-user `quota` and `SHA512-CRYPT` passwords), plus Roundcube's database (`roundcube`).
-- **Postfix**: Handles SMTP mail transport (inbound/outbound delivery) using PostgreSQL virtual domain/mailbox/alias lookups and Dovecot SASL authentication.
-- **Dovecot**: Serves IMAP and POP3 for mail clients, authenticates users against PostgreSQL, and stores messages in Maildir format (`/var/mail/vmail/%d/%n`).
-- **PostfixAdmin**: Provides a web admin panel (`/admin`) to create domains, domain admins, member mailboxes, aliases, and per-mailbox storage allocations.
-- **Roundcube**: Provides a webmail interface (`/`) for members to read, send, and organize email (`Drafts`, `Junk`, `Sent`, `Trash`).
+- **Postfix**: Handles SMTP mail transport (`25`, `465`, `587`) using PostgreSQL virtual domain/mailbox/alias lookups, Dovecot SASL authentication, LMTP delivery, and OpenDKIM milter signing.
+- **Dovecot**: Serves IMAP/IMAPS (`143`, `993`), POP3/POP3S (`110`, `995`), and internal LMTP (`24`), authenticates users against PostgreSQL, enforces per-mailbox storage quotas, and stores messages in Maildir format (`/var/mail/vmail/%d/%n/Maildir`).
+- **OpenDKIM**: Signs outbound messages with a 2048-bit RSA DKIM keypair and verifies inbound DKIM signatures via Postfix's milter interface (`8891`).
+- **PostfixAdmin**: Provides a web admin panel (`admin.<domain>`) to create domains, domain admins, member mailboxes, aliases, and per-mailbox storage allocations.
+- **Roundcube**: Provides a webmail interface (`mail.<domain>`) for members to read, send, and organize email (`Drafts`, `Junk`, `Sent`, `Trash`) with live storage quota display.
 - **Nginx**: Terminates HTTPS/TLS via Let's Encrypt (Certbot) and reverse-proxies traffic to Roundcube and PostfixAdmin.
 
 ---
@@ -38,9 +39,8 @@ Specifically, the stack combines:
 
 - **High operational responsibility**: Self-hosting email requires maintaining OS/container updates, monitoring disk usage, backing up `postgres_data` and `maildata`, and renewing TLS certificates.
 - **Deliverability & reputation hurdles**: Cloud/VPS IPs often have poor initial sender reputation or blocked outbound port `25`. Reaching Gmail/Outlook inboxes reliably requires clean rDNS (PTR), SPF, DKIM, DMARC, and IP warm-up.
-- **No built-in spam/antivirus filtering yet**: The current configuration does not include Rspamd, SpamAssassin, or ClamAV for inbound spam/malware filtering.
-- **No out-of-the-box DKIM signing**: OpenDKIM (or Rspamd) must be added and wired into Postfix milters before sending production email.
-- **Current repository gaps**: As noted in [README.md](README.md), missing `Dockerfile`s, unexposed mail ports, unshared Postfix–Dovecot UNIX sockets, and unwired Dovecot quota queries must be completed before running `docker compose up`.
+- **No built-in spam/antivirus filtering yet**: The stack focuses on core authenticated mail transport, DKIM signing, and webmail/admin management; inbound spam/malware filtering (e.g., Rspamd or ClamAV) is not bundled by default.
+- **Single-node storage**: Mailboxes and PostgreSQL run on single-host Docker volumes, so regular off-host backups are essential.
 
 ---
 
